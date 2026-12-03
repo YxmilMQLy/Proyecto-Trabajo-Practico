@@ -1,0 +1,777 @@
+PRACTICA SIS-133 
+Entorno: Ubuntu
+Estudiantes:
+	Dilan Ryan Soto Torrejón
+	Yamil Mamani Quenta
+	Andrés Emanuel Rojas Huayhua
+
+NOTAS DE ALCANCE
+- Ejercicios 1-9: programas C/C++.
+- Ejercicios 10-15: comandos y scripts Bash.
+- Ejercicios 16-18: virtualizacion; no son programas fuente.
+- Ej. 11: el esquema permite leer grupos principales, pero no todas las flechas de membresia secundaria.
+- Ej. 12: la imagen disponible esta cortada; se implementan solo los elementos legibles.
+- Antes de ejecutar, revisa los usuarios/grupos requeridos y haz copias de seguridad.
+
+====================================================================
+EJERCICIO 1 - PROCESO PADRE, TRES HIJOS, PID, ESPERA Y CODIGOS
+Archivo: ejercicio01.c
+====================================================================
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <time.h>
+
+int main(void) {
+    for (int i = 0; i < 3; i++) {
+        pid_t pid = fork();
+        if (pid < 0) { perror("fork"); return 1; }
+        if (pid == 0) {
+            srand((unsigned)(time(NULL) ^ getpid()));
+            int segundos = 1 + rand() % 3;
+            printf("Hijo %d: PID=%d PPID=%d espera=%d s\n",
+                   i + 1, getpid(), getppid(), segundos);
+            fflush(stdout);
+            sleep((unsigned)segundos);
+            _exit(10 + i);
+        }
+    }
+    puts("Padre: esperando a los hijos...");
+    for (int i = 0; i < 3; i++) {
+        int estado;
+        pid_t pid = wait(&estado);
+        if (pid < 0) { perror("wait"); return 1; }
+        printf("Finalizo PID=%d codigo=%d\n", pid,
+               WIFEXITED(estado) ? WEXITSTATUS(estado) : -1);
+    }
+    return 0;
+}
+Compilar: gcc -Wall -Wextra -O2 ejercicio01.c -o ejercicio01
+Ejecutar: ./ejercicio01
+
+====================================================================
+EJERCICIO 2 - DOS PIPES, ARREGLO Y PROMEDIO
+Archivo: ejercicio02.c
+====================================================================
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    int p2h[2], h2p[2];
+    int v[10] = {5,10,15,20,25,30,35,40,45,50};
+    double promedio;
+    if (pipe(p2h) == -1 || pipe(h2p) == -1) { perror("pipe"); return 1; }
+
+    pid_t pid = fork();
+    if (pid < 0) { perror("fork"); return 1; }
+    if (pid == 0) {
+        close(p2h[1]); close(h2p[0]);
+        int recibidos[10];
+        if (read(p2h[0], recibidos, sizeof recibidos) != sizeof recibidos) _exit(2);
+        long suma = 0;
+        for (int i = 0; i < 10; i++) suma += recibidos[i];
+        promedio = (double)suma / 10.0;
+        if (write(h2p[1], &promedio, sizeof promedio) != sizeof promedio) _exit(3);
+        close(p2h[0]); close(h2p[1]);
+        _exit(0);
+    }
+    close(p2h[0]); close(h2p[1]);
+    if (write(p2h[1], v, sizeof v) != sizeof v) { perror("write"); return 1; }
+    close(p2h[1]);
+    if (read(h2p[0], &promedio, sizeof promedio) != sizeof promedio) {
+        perror("read"); return 1;
+    }
+    close(h2p[0]); waitpid(pid, NULL, 0);
+    printf("Promedio recibido: %.2f\n", promedio);
+    return 0;
+}
+Compilar: gcc -Wall -Wextra -O2 ejercicio02.c -o ejercicio02
+Ejecutar: ./ejercicio02
+
+====================================================================
+EJERCICIO 3 - DIEZ MILLONES DE NUMEROS Y CUATRO HILOS
+Archivo: ejercicio03.c
+====================================================================
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+
+#define N 10000000
+#define NH 4
+static int *numeros;
+static long long primos_total = 0;
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct { int ini, fin; } Rango;
+
+static int primo(int n) {
+    if (n < 2) return 0;
+    if (n == 2) return 1;
+    if (n % 2 == 0) return 0;
+    for (int d = 3; (long long)d*d <= n; d += 2)
+        if (n % d == 0) return 0;
+    return 1;
+}
+static void *contar(void *arg) {
+    Rango *r = arg;
+    long long local = 0;
+    for (int i = r->ini; i < r->fin; i++)
+        if (primo(numeros[i])) local++;
+    pthread_mutex_lock(&mutex);
+    primos_total += local;
+    pthread_mutex_unlock(&mutex);
+    return NULL;
+}
+int main(void) {
+    pthread_t h[NH]; Rango r[NH];
+    numeros = malloc((size_t)N * sizeof *numeros);
+    if (!numeros) { perror("malloc"); return 1; }
+    srand(2026);
+    for (int i = 0; i < N; i++) numeros[i] = 1 + rand() % 1000000;
+    for (int i = 0; i < NH; i++) {
+        r[i].ini = i * (N/NH);
+        r[i].fin = (i == NH-1) ? N : (i+1)*(N/NH);
+        if (pthread_create(&h[i], NULL, contar, &r[i]) != 0) {
+            perror("pthread_create"); free(numeros); return 1;
+        }
+    }
+    for (int i = 0; i < NH; i++) pthread_join(h[i], NULL);
+    printf("Cantidad de primos: %lld\n", primos_total);
+    free(numeros); pthread_mutex_destroy(&mutex);
+    return 0;
+}
+Compilar: gcc -Wall -Wextra -O2 -pthread ejercicio03.c -o ejercicio03
+Ejecutar: ./ejercicio03
+
+====================================================================
+EJERCICIO 4 - ESTACIONAMIENTO, 8 AUTOS Y 3 PLAZAS
+Archivo: ejercicio04.c
+====================================================================
+#include <stdio.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <unistd.h>
+
+#define AUTOS 8
+static sem_t plazas;
+static void *auto_func(void *arg) {
+    int id = *(int *)arg;
+    printf("Auto %d intentando entrar\n", id);
+    sem_wait(&plazas);
+    printf("Auto %d estacionado\n", id);
+    sleep(2);
+    printf("Auto %d saliendo\n", id);
+    sem_post(&plazas);
+    return NULL;
+}
+int main(void) {
+    pthread_t h[AUTOS]; int ids[AUTOS];
+    if (sem_init(&plazas, 0, 3) != 0) { perror("sem_init"); return 1; }
+    for (int i = 0; i < AUTOS; i++) {
+        ids[i] = i + 1;
+        if (pthread_create(&h[i], NULL, auto_func, &ids[i]) != 0) {
+            perror("pthread_create"); return 1;
+        }
+    }
+    for (int i = 0; i < AUTOS; i++) pthread_join(h[i], NULL);
+    sem_destroy(&plazas);
+    return 0;
+}
+Compilar: gcc -Wall -Wextra -O2 -pthread ejercicio04.c -o ejercicio04
+Ejecutar: ./ejercicio04
+
+====================================================================
+EJERCICIO 5 - CUATRO PROCESOS CON fork Y exec
+Archivo: ejercicio05.c
+====================================================================
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    pid_t hijos[3];
+    printf("proceso 1 (padre), PID=%d\n", getpid());
+    fflush(stdout);
+    for (int i = 0; i < 3; i++) {
+        pid_t p = fork();
+        if (p < 0) { perror("fork"); return 1; }
+        if (p == 0) {
+            if (i == 0) execlp("ls", "ls", "-l", (char *)NULL);
+            if (i == 1) execlp("touch", "touch", "texto.txt", (char *)NULL);
+            if (i == 2) execlp("sh", "sh", "-c", "cat *.c", (char *)NULL);
+            perror("exec"); _exit(127);
+        }
+        hijos[i] = p;
+    }
+    for (int i = 0; i < 3; i++) waitpid(hijos[i], NULL, 0);
+    return 0;
+}
+Compilar: gcc -Wall -Wextra -O2 ejercicio05.c -o ejercicio05
+Ejecutar desde el directorio de los fuentes: ./ejercicio05
+
+====================================================================
+EJERCICIO 6 - SERIE DE LEIBNIZ PARA PI CON CUATRO HILOS
+Archivo: ejercicio06.c
+====================================================================
+#include <stdio.h>
+#include <pthread.h>
+
+#define NH 4
+#define TERMINOS 100000000LL
+typedef struct { long long ini, fin; double suma; } Bloque;
+
+static void *calcular(void *arg) {
+    Bloque *b = arg;
+    double s = 0.0;
+    for (long long k = b->ini; k < b->fin; k++) {
+        double t = 1.0 / (2.0*(double)k + 1.0);
+        s += (k % 2 == 0) ? t : -t;
+    }
+    b->suma = s;
+    return NULL;
+}
+int main(void) {
+    pthread_t h[NH]; Bloque b[NH]; double suma = 0.0;
+    for (int i = 0; i < NH; i++) {
+        b[i].ini = (TERMINOS/NH)*i;
+        b[i].fin = (i == NH-1) ? TERMINOS : (TERMINOS/NH)*(i+1);
+        b[i].suma = 0;
+        if (pthread_create(&h[i], NULL, calcular, &b[i]) != 0) {
+            perror("pthread_create"); return 1;
+        }
+    }
+    for (int i = 0; i < NH; i++) { pthread_join(h[i], NULL); suma += b[i].suma; }
+    printf("Pi aproximado = %.12f\n", 4.0*suma);
+    return 0;
+}
+Compilar: gcc -Wall -Wextra -O2 -pthread ejercicio06.c -o ejercicio06
+Ejecutar: ./ejercicio06
+
+====================================================================
+EJERCICIO 7 - DOS PROCESOS HIJOS, FECHAS Y BUSQUEDA PARALELA
+Archivo: ejercicio07.c
+====================================================================
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <pthread.h>
+#include <sys/wait.h>
+#include <time.h>
+
+#define N 10000000
+static int *a, objetivo;
+typedef struct { int ini, fin, indice; } Rango;
+
+static void *fecha_terminal(void *x) {
+    (void)x;
+    for (int i = 0; i < 11; i++) {
+        time_t t = time(NULL);
+        printf("Fecha consola: %s", ctime(&t));
+        sleep(2);
+    }
+    return NULL;
+}
+static void *fecha_txt(void *x) {
+    (void)x;
+    FILE *f = fopen("fechas_hilo.txt", "a");
+    if (!f) { perror("fopen"); return NULL; }
+    for (int i = 0; i < 8; i++) {
+        time_t t = time(NULL);
+        fprintf(f, "Fecha archivo: %s", ctime(&t));
+        fflush(f); sleep(3);
+    }
+    fclose(f); return NULL;
+}
+static void *buscar(void *x) {
+    Rango *r = x; r->indice = -1;
+    for (int i = r->ini; i < r->fin; i++)
+        if (a[i] == objetivo) { r->indice = i; break; }
+    return NULL;
+}
+int main(void) {
+    a = malloc((size_t)N * sizeof *a);
+    if (!a) { perror("malloc"); return 1; }
+    srand((unsigned)time(NULL));
+    for (int i = 0; i < N; i++) a[i] = rand() % 1000000;
+    printf("Numero a buscar: ");
+    if (scanf("%d", &objetivo) != 1) { free(a); return 1; }
+
+    pid_t p1 = fork();
+    if (p1 < 0) { perror("fork"); free(a); return 1; }
+    if (p1 == 0) {
+        pthread_t t1, t2;
+        pthread_create(&t1, NULL, fecha_terminal, NULL);
+        pthread_create(&t2, NULL, fecha_txt, NULL);
+        pthread_join(t1, NULL); pthread_join(t2, NULL);
+        free(a); _exit(0);
+    }
+
+    pid_t p2 = fork();
+    if (p2 < 0) { perror("fork"); waitpid(p1, NULL, 0); free(a); return 1; }
+    if (p2 == 0) {
+        pthread_t t1, t2;
+        Rango r1 = {0, N/2, -1}, r2 = {N/2, N, -1};
+        pthread_create(&t1, NULL, buscar, &r1);
+        pthread_create(&t2, NULL, buscar, &r2);
+        pthread_join(t1, NULL); pthread_join(t2, NULL);
+        if (r1.indice >= 0) printf("Hilo 1 encontro indice %d\n", r1.indice);
+        else if (r2.indice >= 0) printf("Hilo 2 encontro indice %d\n", r2.indice);
+        else puts("Numero no encontrado");
+        sleep(21); /* Requisito: duracion total superior a 20 segundos. */
+        free(a); _exit(0);
+    }
+    waitpid(p1, NULL, 0); waitpid(p2, NULL, 0);
+    free(a); puts("Ambos procesos terminaron.");
+    return 0;
+}
+Compilar: gcc -Wall -Wextra -O2 -pthread ejercicio07.c -o ejercicio07
+Ejecutar: ./ejercicio07
+
+====================================================================
+EJERCICIO 8 - BUFFER CIRCULAR CON DOS PRODUCTORES Y DOS CONSUMIDORES
+Archivo: ejercicio08.c
+====================================================================
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <unistd.h>
+#include <time.h>
+
+#define TAM 5
+#define CANT 10
+static int buffer[TAM], entrada = 0, salida = 0;
+static sem_t vacios, llenos;
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static void *productor(void *arg) {
+    int id = *(int *)arg;
+    for (int i = 0; i < CANT; i++) {
+        int v = rand() % 1000;
+        sem_wait(&vacios);
+        pthread_mutex_lock(&mutex);
+        buffer[entrada] = v; entrada = (entrada + 1) % TAM;
+        printf("Productor %d inserto %d\n", id, v);
+        pthread_mutex_unlock(&mutex);
+        sem_post(&llenos); usleep(50000);
+    }
+    return NULL;
+}
+static void *consumidor(void *arg) {
+    int id = *(int *)arg;
+    for (int i = 0; i < CANT; i++) {
+        sem_wait(&llenos);
+        pthread_mutex_lock(&mutex);
+        int v = buffer[salida]; salida = (salida + 1) % TAM;
+        printf("Consumidor %d extrajo %d\n", id, v);
+        pthread_mutex_unlock(&mutex);
+        sem_post(&vacios); usleep(70000);
+    }
+    return NULL;
+}
+int main(void) {
+    pthread_t p[2], c[2]; int ip[2] = {1,2}, ic[2] = {1,2};
+    srand((unsigned)time(NULL));
+    sem_init(&vacios, 0, TAM); sem_init(&llenos, 0, 0);
+    for (int i = 0; i < 2; i++) pthread_create(&p[i], NULL, productor, &ip[i]);
+    for (int i = 0; i < 2; i++) pthread_create(&c[i], NULL, consumidor, &ic[i]);
+    for (int i = 0; i < 2; i++) pthread_join(p[i], NULL);
+    for (int i = 0; i < 2; i++) pthread_join(c[i], NULL);
+    sem_destroy(&vacios); sem_destroy(&llenos); pthread_mutex_destroy(&mutex);
+    return 0;
+}
+Compilar: gcc -Wall -Wextra -O2 -pthread ejercicio08.c -o ejercicio08
+Ejecutar: ./ejercicio08
+
+====================================================================
+EJERCICIO 9 - SLOTMAP GENERICO
+Archivo: ejercicio09.cpp
+====================================================================
+#include <iostream>
+#include <vector>
+#include <optional>
+#include <cstdint>
+#include <string>
+
+template<class T>
+class SlotMap {
+    struct Slot { std::optional<T> value; std::uint32_t generation = 1; };
+    std::vector<Slot> slots;
+    std::vector<std::size_t> free_slots;
+public:
+    struct Handle { std::size_t index; std::uint32_t generation; };
+
+    Handle insert(const T& value) {
+        std::size_t i;
+        if (free_slots.empty()) { i = slots.size(); slots.emplace_back(); }
+        else { i = free_slots.back(); free_slots.pop_back(); }
+        slots[i].value = value;
+        return {i, slots[i].generation};
+    }
+    bool erase(Handle h) {
+        if (h.index >= slots.size()) return false;
+        Slot& s = slots[h.index];
+        if (!s.value || s.generation != h.generation) return false;
+        s.value.reset(); ++s.generation;
+        if (s.generation == 0) ++s.generation;
+        free_slots.push_back(h.index); return true;
+    }
+    T* get(Handle h) {
+        if (h.index >= slots.size()) return nullptr;
+        Slot& s = slots[h.index];
+        if (!s.value || s.generation != h.generation) return nullptr;
+        return &*s.value;
+    }
+    void destroy() { slots.clear(); free_slots.clear(); }
+    void visualizar() const {
+        std::cout << "\n--- SLOTMAP ---\n";
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            std::cout << "Slot " << i << " gen=" << slots[i].generation << " ";
+            if (slots[i].value) std::cout << "OCUPADO: " << *slots[i].value;
+            else std::cout << "LIBRE";
+            std::cout << '\n';
+        }
+    }
+};
+int main() {
+    SlotMap<std::string> m;
+    auto a = m.insert("Elemento A");
+    auto b = m.insert("Elemento B");
+    m.visualizar();
+    if (auto *p = m.get(a)) std::cout << "get(a): " << *p << '\n';
+    m.erase(b); m.visualizar();
+    auto c = m.insert("Elemento C"); (void)c; m.visualizar();
+    if (!m.get(b)) std::cout << "Handle b invalidado correctamente.\n";
+    m.destroy(); std::cout << "SlotMap destruido.\n";
+    return 0;
+}
+Compilar: g++ -std=c++17 -Wall -Wextra -O2 ejercicio09.cpp -o ejercicio09
+Ejecutar: ./ejercicio09
+
+====================================================================
+EJERCICIO 10 - ZSH, POWERLEVEL10K, NEOVIM Y PLUGINS
+Archivo: ejercicio10_comandos.txt
+====================================================================
+sudo apt update
+sudo apt install -y zsh git curl wget neovim bat lsd sudo fonts-meslo-lg \
+  zsh-autosuggestions zsh-syntax-highlighting
+
+# Instalar Oh My Zsh como usuario normal:
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+
+# Powerlevel10k:
+git clone --depth=1 https://github.com/romkatv/powerlevel10k.git \
+  "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/themes/powerlevel10k"
+
+# Configurar ~/.zshrc:
+cat > ~/.zshrc <<'EOF'
+export ZSH="$HOME/.oh-my-zsh"
+ZSH_THEME="powerlevel10k/powerlevel10k"
+plugins=(git sudo)
+source "$ZSH/oh-my-zsh.sh"
+[[ -f /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+[[ -f /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+alias cat='batcat'
+alias ls='lsd'
+alias ll='lsd -lah'
+alias la='lsd -A'
+[[ -f ~/.p10k.zsh ]] && source ~/.p10k.zsh
+EOF
+
+chsh -s "$(command -v zsh)"
+# Cerrar sesion y volver a entrar; despues ejecutar:
+exec zsh
+
+# Configuracion basica de Neovim:
+mkdir -p ~/.config/nvim
+cat > ~/.config/nvim/init.lua <<'EOF'
+vim.opt.number = true
+vim.opt.relativenumber = true
+vim.opt.termguicolors = true
+vim.opt.cursorline = true
+vim.opt.expandtab = true
+vim.opt.shiftwidth = 4
+vim.opt.tabstop = 4
+vim.opt.autoindent = true
+vim.opt.smartindent = true
+vim.opt.mouse = "a"
+vim.cmd("filetype plugin indent on")
+EOF
+
+# Verificar:
+zsh --version
+nvim --version | head -n 1
+batcat --version
+lsd --version
+# Configura la fuente MesloLGS NF en la terminal. En Ubuntu, bat puede llamarse batcat.
+
+====================================================================
+EJERCICIO 11 - USUARIOS Y GRUPOS
+Archivo: ejercicio11_usuarios.sh
+====================================================================
+#!/usr/bin/env bash
+set -euo pipefail
+
+for g in dev design IA; do
+    getent group "$g" >/dev/null || sudo groupadd "$g"
+done
+
+crear_usuario() {
+    local u="$1" g="$2"
+    if ! id "$u" >/dev/null 2>&1; then
+        sudo useradd -m -s /bin/bash -g "$g" "$u"
+    fi
+}
+
+crear_usuario juanx dev
+crear_usuario maria12 dev
+crear_usuario roberto design
+crear_usuario jose9 design
+crear_usuario arkan1 design
+crear_usuario hopeX IA
+crear_usuario julia20 IA
+crear_usuario s4m IA
+crear_usuario gr1c1a IA
+
+for u in juanx maria12 roberto jose9 arkan1 hopeX julia20 s4m gr1c1a; do
+    echo "Asignar contrasena a $u"
+    sudo passwd "$u"
+done
+
+echo "=== Grupos ==="
+getent group dev design IA
+echo "=== Usuarios ==="
+for u in juanx maria12 roberto jose9 arkan1 hopeX julia20 s4m gr1c1a; do id "$u"; done
+sudo cp /etc/passwd ./passwd
+sudo cp /etc/group ./group
+
+Ejecucion:
+chmod +x ejercicio11_usuarios.sh
+./ejercicio11_usuarios.sh
+
+Si el docente confirma que alguna cuenta pertenece a un segundo grupo:
+sudo usermod -aG GRUPO_SECUNDARIO USUARIO
+No ejecutar este comando sin confirmar la direccion de las flechas del esquema.
+
+====================================================================
+EJERCICIO 12 - ESTRUCTURA DE DIRECTORIOS, PROPIETARIOS Y PERMISOS
+Archivo: ejercicio12_estructura.sh
+====================================================================
+#!/usr/bin/env bash
+set -euo pipefail
+B="$PWD/proyecto_sis133"
+sudo mkdir -p "$B"/{obj,source,css}
+sudo touch "$B/obj/program1.o" "$B/obj/main.o"
+sudo touch "$B/source/main.c" "$B/source/generate.c" "$B/source/loads.c"
+sudo touch "$B/css/style.css"
+
+# obj: jos123:programacion, rwxrwxrwx
+sudo chown jos123:programacion "$B/obj"; sudo chmod 777 "$B/obj"
+# obj/program1.o: jos123:desarrollo, rwxrwxr-x
+sudo chown jos123:desarrollo "$B/obj/program1.o"; sudo chmod 775 "$B/obj/program1.o"
+# obj/main.o: kat3:backend, rwxr--r--
+sudo chown kat3:backend "$B/obj/main.o"; sudo chmod 744 "$B/obj/main.o"
+
+# source: vert4:backend, rwxr--r--
+sudo chown vert4:backend "$B/source"; sudo chmod 744 "$B/source"
+# source/main.c: luck5:backend, rwxrwx--
+sudo chown luck5:backend "$B/source/main.c"; sudo chmod 770 "$B/source/main.c"
+# source/generate.c: vert4:backend,config (grupo primario backend y secundario config)
+sudo chown vert4:backend "$B/source/generate.c"; sudo chmod 755 "$B/source/generate.c"
+sudo usermod -aG config vert4
+# source/loads.c: morX:programacion, rw-rw-r-x
+sudo chown morX:programacion "$B/source/loads.c"; sudo chmod 665 "$B/source/loads.c"
+
+# css: luck5:disenio, rwxr-xrwx
+sudo chown luck5:disenio "$B/css"; sudo chmod 757 "$B/css"
+# css/style.css: jos123:disenio, r-x-wx-w- (lectura visual aproximada)
+sudo chown jos123:disenio "$B/css/style.css"; sudo chmod 536 "$B/css/style.css"
+
+find "$B" -printf '%M %u:%g %p\n' | sort
+ls -lR "$B"
+
+Ejecucion:
+chmod +x ejercicio12_estructura.sh
+./ejercicio12_estructura.sh
+
+REQUISITOS PREVIOS: deben existir los usuarios jos123, kat3, vert4, luck5, morX y los grupos
+programacion, desarrollo, backend, config, disenio. El enunciado/imagen recuperada no permite
+confirmar todos los nombres y permisos de la parte inferior; coteja con la copia original antes
+de presentar. chmod 536 corresponde a r-x-wx-w-; si el grafico muestra otro modo, cambia el
+numero de chmod.
+
+====================================================================
+EJERCICIO 13 - INFERIR SISTEMA OPERATIVO POR TTL
+Archivo: ejercicio13_ttl.sh
+====================================================================
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# -ne 1 ]]; then echo "Uso: $0 IP_O_HOST"; exit 1; fi
+destino="$1"
+salida=$(ping -c 1 -W 3 "$destino" 2>/dev/null || true)
+ttl=$(grep -oE 'ttl=[0-9]+' <<< "$salida" | head -n1 | cut -d= -f2)
+if [[ -z "$ttl" ]]; then
+    echo "Sin respuesta ICMP: host inaccesible o ping bloqueado."; exit 2
+fi
+echo "TTL recibido: $ttl"
+if (( ttl <= 64 )); then
+    echo "Sistema probable: Linux/Unix (TTL inicial habitual 64)"
+elif (( ttl <= 128 )); then
+    echo "Sistema probable: Windows (TTL inicial habitual 128)"
+else
+    echo "Sistema probable: equipo con TTL inicial habitual 255"
+fi
+echo "Estimacion, no certeza: cada router reduce el TTL."
+Ejecucion:
+chmod +x ejercicio13_ttl.sh
+./ejercicio13_ttl.sh 8.8.8.8
+
+====================================================================
+EJERCICIO 14 - CONSULTAR BITCOIN O ETHEREUM CADA 10 SEGUNDOS
+Archivo: ejercicio14_crypto.sh
+====================================================================
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# -ne 2 ]]; then echo "Uso: $0 bitcoin|ethereum CANTIDAD"; exit 1; fi
+moneda=$(tr '[:upper:]' '[:lower:]' <<< "$1")
+cantidad="$2"
+if ! [[ "$cantidad" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "Cantidad numerica no valida."; exit 1
+fi
+case "$moneda" in
+    bitcoin) id=bitcoin ;;
+    ethereum) id=ethereum ;;
+    *) echo "Use bitcoin o ethereum."; exit 1 ;;
+esac
+command -v curl >/dev/null || { echo "Instale curl"; exit 1; }
+command -v jq >/dev/null || { echo "Instale jq: sudo apt install jq"; exit 1; }
+anterior=""
+verde=$'\033[32m'; rojo=$'\033[31m'; reset=$'\033[0m'
+while true; do
+    json=$(curl -fsS --max-time 8 \
+      "https://api.coingecko.com/api/v3/simple/price?ids=$id&vs_currencies=usd") || {
+        echo "Error consultando API"; sleep 10; continue;
+    }
+    precio=$(jq -r --arg id "$id" '.[$id].usd // empty' <<< "$json")
+    if [[ -z "$precio" || "$precio" == null ]]; then
+        echo "Precio no disponible"; sleep 10; continue
+    fi
+    valor=$(awk -v c="$cantidad" -v p="$precio" 'BEGIN {printf "%.2f",c*p}')
+    if [[ -z "$anterior" ]]; then
+        echo "$moneda: USD $precio | valor: USD $valor"
+    elif awk -v a="$precio" -v b="$anterior" 'BEGIN{exit !(a>b)}'; then
+        printf '%sSUBE: USD %s | valor USD %s%s\n' "$verde" "$precio" "$valor" "$reset"
+    elif awk -v a="$precio" -v b="$anterior" 'BEGIN{exit !(a<b)}'; then
+        printf '%sBAJA: USD %s | valor USD %s%s\n' "$rojo" "$precio" "$valor" "$reset"
+    else
+        echo "SIN CAMBIO: USD $precio | valor USD $valor"
+    fi
+    anterior="$precio"
+    sleep 10
+done
+Instalar: sudo apt update && sudo apt install -y curl jq
+Ejecutar: chmod +x ejercicio14_crypto.sh
+          ./ejercicio14_crypto.sh bitcoin 0.01
+Detener: Ctrl+C
+
+====================================================================
+EJERCICIO 15 - MONITOREO DE RAM, REGISTRO Y KILL CON TIMEOUT
+Archivo: ejercicio15_ram.sh
+====================================================================
+#!/usr/bin/env bash
+set -euo pipefail
+LOG="alerta_ram.log"
+UMBRAL=85
+
+while true; do
+    read -r total usada < <(free -m | awk '/^Mem:/ {print $2, $3}')
+    if [[ -z "${total:-}" || "$total" -eq 0 ]]; then
+        echo "No se pudo leer RAM"; sleep 2; continue
+    fi
+    porcentaje=$((usada * 100 / total))
+    if (( porcentaje > UMBRAL )); then
+        # Excluye nombres comunes de procesos base; comprobar antes de matar.
+        linea=$(ps -eo pid=,comm=,rss= --sort=-rss |
+          awk '$2 !~ /^(systemd|kthreadd|kworker|init|sshd|dbus-daemon)$/ {print; exit}')
+        pid=$(awk '{print $1}' <<< "$linea")
+        nombre=$(awk '{print $2}' <<< "$linea")
+        if [[ -n "${pid:-}" && -n "${nombre:-}" ]]; then
+            fecha=$(date '+%Y-%m-%d')
+            hora=$(date '+%H:%M:%S')
+            printf '%s %s proceso=%s PID=%s RAM=%s%%\n' \
+              "$fecha" "$hora" "$nombre" "$pid" "$porcentaje" | tee -a "$LOG"
+            respuesta=""
+            read -r -t 5 -p "RAM alta. ¿kill -9 a $nombre (PID $pid)? [s/N]: " respuesta || true
+            if [[ "$respuesta" =~ ^[sS]$ ]]; then
+                if kill -0 "$pid" 2>/dev/null; then
+                    kill -9 "$pid" && echo "Proceso finalizado" || echo "No se pudo finalizar"
+                else
+                    echo "El proceso ya no existe"
+                fi
+            else
+                echo "No se finalizo el proceso"
+            fi
+        fi
+    fi
+    sleep 2
+done
+Ejecucion:
+chmod +x ejercicio15_ram.sh
+./ejercicio15_ram.sh
+Detener: Ctrl+C
+ADVERTENCIA: kill -9 cierra sin limpieza y puede perder datos. No usar en produccion.
+La exclusion por nombre no garantiza que el proceso elegido sea seguro de finalizar.
+
+====================================================================
+EJERCICIO 16 - VIRTUALIZAR WINDOWS (VIRTUALBOX)
+====================================================================
+No hay codigo fuente: es una instalacion de sistema operativo.
+1. Instala VirtualBox desde el sitio oficial.
+2. Consigue una ISO oficial de Windows y una licencia valida.
+3. Crea VM: nombre Windows; tipo Microsoft Windows; version compatible de 64 bits.
+4. Asigna recursos adecuados al anfitrion: como referencia, 4-8 GB RAM, 2 CPU y disco
+   virtual dinamico de al menos 64 GB (respetar los requisitos oficiales de Windows 11).
+5. En Configuracion > Almacenamiento, monta la ISO.
+6. Inicia la VM y completa el instalador.
+7. Instala Guest Additions si corresponde.
+8. Captura configuracion, instalacion y escritorio funcionando.
+
+====================================================================
+EJERCICIO 17 - VIRTUALIZAR ANDROID
+====================================================================
+No hay un programa fuente: se instala una ISO compatible.
+1. Descarga una ISO confiable de Android-x86 o Bliss OS.
+2. Crea VM en VirtualBox: tipo Linux, variante compatible de 64 bits.
+3. Como referencia inicial asigna 2 GB RAM, 2 CPU y disco virtual 8-16 GB.
+4. Monta la ISO en Almacenamiento e inicia la VM.
+5. Selecciona la opcion de instalacion en disco si esta disponible.
+6. Crea/formatea la particion virtual y acepta instalar el cargador de arranque cuando se pida.
+7. Reinicia, desmonta la ISO y arranca desde el disco virtual.
+8. Captura el arranque y el escritorio Android.
+Nota: puede haber limitaciones de video, Wi-Fi, audio o servicios Google. Android es la opcion
+mas viable para este ejercicio en VirtualBox convencional.
+
+====================================================================
+EJERCICIO 18 - OPCIONAL: VIRTUALIZAR macOS
+====================================================================
+No existe un script universal. La virtualizacion esta condicionada por la licencia de Apple
+y por el hardware compatible. Realizarla solamente en hardware Apple y con una herramienta
+permitida por la licencia aplicable, usando un instalador obtenido legalmente desde Apple.
+Documentar la configuracion y las capturas. No usar imagenes modificadas de origen dudoso.
+
+====================================================================
+COMPILACION RAPIDA DE LOS EJERCICIOS 1-9
+====================================================================
+gcc -Wall -Wextra -O2 ejercicio01.c -o ejercicio01
+gcc -Wall -Wextra -O2 ejercicio02.c -o ejercicio02
+gcc -Wall -Wextra -O2 -pthread ejercicio03.c -o ejercicio03
+gcc -Wall -Wextra -O2 -pthread ejercicio04.c -o ejercicio04
+gcc -Wall -Wextra -O2 ejercicio05.c -o ejercicio05
+gcc -Wall -Wextra -O2 -pthread ejercicio06.c -o ejercicio06
+gcc -Wall -Wextra -O2 -pthread ejercicio07.c -o ejercicio07
+gcc -Wall -Wextra -O2 -pthread ejercicio08.c -o ejercicio08
+g++ -std=c++17 -Wall -Wextra -O2 ejercicio09.cpp -o ejercicio09
+
+FIN
