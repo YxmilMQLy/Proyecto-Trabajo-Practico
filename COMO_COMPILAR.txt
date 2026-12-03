@@ -1,0 +1,25 @@
+# Compilación rápida
+
+gcc -Wall -Wextra -O2 ejercicio01.c -o ejercicio01
+gcc -Wall -Wextra -O2 ejercicio02.c -o ejercicio02
+gcc -Wall -Wextra -O2 -pthread ejercicio03.c -o ejercicio03
+gcc -Wall -Wextra -O2 -pthread ejercicio04.c -o ejercicio04
+gcc -Wall -Wextra -O2 ejercicio05.c -o ejercicio05
+gcc -Wall -Wextra -O2 -pthread ejercicio06.c -o ejercicio06
+gcc -Wall -Wextra -O2 -pthread ejercicio07.c -o ejercicio07
+gcc -Wall -Wextra -O2 -pthread ejercicio08.c -o ejercicio08
+g++ -std=c++17 -Wall -Wextra -O2 ejercicio09.cpp -o ejercicio09
+
+# Ejecución
+./ejercicio01
+./ejercicio02
+./ejercicio03
+./ejercicio04
+./ejercicio05
+./ejercicio06
+./ejercicio07
+./ejercicio08
+./ejercicio09
+
+# Scripts
+chmod +x ejercicio11_usuarios.sh ejercicio12_estructura.sh ejercicio13_ttl.sh ejercicio14_crypto.sh ejercicio15_ram.sh
